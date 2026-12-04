@@ -1,0 +1,90 @@
+L09 report
+2026-12-04T11:08:10Z
+--- log analytics workspace
+{
+  "dailyCapGb": 0.1,
+  "name": "log-cloudnotes-bb",
+  "retentionDays": 30,
+  "sku": "PerGB2018"
+}
+--- application insights
+{
+  "ingestionMode": "LogAnalytics",
+  "kind": "web",
+  "name": "appi-cloudnotes-bb",
+  "workspace": "/subscriptions/a0c87281-5184-496a-b892-3426097ed83c/resourceGroups/rg-cloudnotes/providers/Microsoft.OperationalInsights/workspaces/log-cloudnotes-bb"
+}
+--- app settings (names only)
+APP_ENVIRONMENT
+SCM_DO_BUILD_DURING_DEPLOYMENT
+KEY_VAULT_URL
+WEBSITE_HTTPLOGGING_RETENTION_DAYS
+APPLICATIONINSIGHTS_CONNECTION_STRING
+--- health
+{"backends":{"database":"postgres","files":"blob","reports":"sync","secrets":"key-vault","telemetry":"application-insights"},"checks":{"database":"ok","files":"ok","queue":"ok","reports":"ok"},"environment":"app-service","instance":"caa2960fddab","requests_handled":3,"started_at":"2026-12-04 10:56:33 UTC","status":"healthy"}
+
+--- requests by result code (3h)
+resultCode	requests
+200	40
+302	5
+404	5
+500	18
+--- requests by operation (3h)
+name	requests	avg_ms	p95_ms
+POST /notes/<int:note_id>/report	4	12649	20316
+GET /health	5	1268	5616
+GET /debug/slow	3	4001	4001
+POST /notes	1	209	209
+GET /	21	94	112
+GET /api/notes	11	43	56
+GET /debug/error	18	4	19
+GET /robots933456.txt	5	4	9
+--- exceptions (3h)
+type	operation_Name	count_
+RuntimeError		18
+--- dependencies (3h)
+type	target	calls
+InProc	ContainerClient.create_container	10
+Azure blob	stcloudnotesbb.blob.core.windows.net	48
+HTTP	settings.sdk.monitor.azure.com	10
+InProc	ContainerClient.get_container_properties	12
+InProc	ContainerClient.list_blobs	21
+InProc	ContainerOperations.list_blob_flat_segment	21
+InProc	ContainerClient.upload_blob	5
+InProc	SecretClient.get_secret	10
+HTTP	kv-cloudnotes-bb.vault.azure.net	15
+HTTP	169.254.129.5:8081	2
+HTTP	169.254.129.4:8081	2
+HTTP	169.254.129.3:8081	1
+--- alert rule
+{
+  "actions": 1,
+  "aggregation": "Total",
+  "enabled": true,
+  "frequency": "PT1M",
+  "metric": "Http5xx",
+  "operator": "GreaterThan",
+  "severity": 2,
+  "threshold": 5.0,
+  "window": "PT5M"
+}
+--- action group
+{
+  "emailReceivers": 1,
+  "enabled": true,
+  "name": "ag-cloudnotes",
+  "shortName": "cloudnotes"
+}
+--- fired alerts (1d)
+Name                      Condition    Started
+------------------------  -----------  ----------------------------
+alert-cloudnotes-http5xx  Resolved     2026-12-04T10:34:49.5900891Z
+--- activity log: app config changes
+Time                          Operation
+----------------------------  --------------------------------
+2026-12-04T10:44:42.6496196Z  Microsoft.Web/sites/config/write
+2026-12-04T10:39:41.6357023Z  Microsoft.Web/sites/config/write
+2026-12-04T10:25:10.68579Z    Microsoft.Web/sites/config/write
+2026-12-04T10:20:10.5838785Z  Microsoft.Web/sites/config/write
+--- postgres state after cleanup (variant A)
+Stopped
