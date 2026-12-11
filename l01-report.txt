@@ -1,0 +1,15 @@
+L01 report
+SUFFIX: <SUFFIX>
+REGION: <REGION>
+2026-10-13T14:35:03Z
+PRETTY_NAME="Ubuntu 24.04.5 LTS"
+azure-cli:
+2.91.0
+Subscription        State    User
+------------------  -------  ------------------
+Azure for Students  Enabled  01200724@pw.edu.pl
+rg-lab01 exists:
+false
+Name              Location
+----------------  -------------
+NetworkWatcherRG  polandcentral

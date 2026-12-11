@@ -1,0 +1,91 @@
+L08 report
+2026-12-01T14:15:47Z
+--- key vault
+{
+  "publicNetworkAccess": "Enabled",
+  "rbac": true,
+  "retentionDays": 7,
+  "sku": "standard",
+  "softDelete": true,
+  "vaultUri": "https://kv-cloudnotes-bb.vault.azure.net/"
+}
+--- secrets (names only)
+database-url
+storage-connection-string
+--- deleted secrets (names only)
+l08-test
+--- web app identity
+{
+  "principalId": "d8c344d6-990d-41c3-bcb4-b56ae36d989a",
+  "type": "SystemAssigned"
+}
+--- app settings (names only)
+APP_ENVIRONMENT
+SCM_DO_BUILD_DURING_DEPLOYMENT
+KEY_VAULT_URL
+--- role assignments on key vault
+PrincipalId                           PrincipalType     Role
+------------------------------------  ----------------  -------------------------
+78112cf2-a03d-4b8e-95b5-b4e2b87039ca  User              Key Vault Secrets Officer
+d8c344d6-990d-41c3-bcb4-b56ae36d989a  ServicePrincipal  Key Vault Secrets User
+--- role assignments of app identity (all scopes)
+Role                    Scope
+----------------------  -------------------------------------------------------------------------------------------------------------------------------------
+Key Vault Secrets User  /subscriptions/a0c87281-5184-496a-b892-3426097ed83c/resourceGroups/rg-cloudnotes/providers/Microsoft.KeyVault/vaults/kv-cloudnotes-bb
+--- health
+{"backends":{"database":"postgres","files":"blob","reports":"sync","secrets":"key-vault","telemetry":"off"},"checks":{"database":"ok","files":"ok","queue":"ok","reports":"ok"},"environment":"app-service","instance":"7bcdc9054d0e","requests_handled":2,"started_at":"2026-12-01 13:15:08 UTC","status":"healthy"}
+
+--- http to https redirect
+301 https://app-cloudnotes-bb.azurewebsites.net/health
+--- key vault without token
+401
+--- storage security
+{
+  "allowBlobPublicAccess": false,
+  "blobEncryption": true,
+  "httpsOnly": true,
+  "minimumTlsVersion": "TLS1_2"
+}
+--- postgres require_secure_transport
+on
+--- activity log: role assignments
+Time                          Operation
+----------------------------  ----------------------------------------------
+2026-12-01T13:10:23.3784137Z  Microsoft.Authorization/roleAssignments/write
+2026-12-01T13:09:43.6515091Z  Microsoft.Authorization/roleAssignments/delete
+2026-12-01T13:06:43.9177845Z  Microsoft.Authorization/roleAssignments/write
+2026-12-01T13:04:07.42428Z    Microsoft.Authorization/roleAssignments/write
+--- postgres state after cleanup (variant A)
+Stopped
+
+--- Tabela ekspozycji zasobów (Krok 8)
+
+| Zasób | Publiczny endpoint? | Co ogranicza dostęp sieciowy? | Jak CloudNotes się uwierzytelnia? | Szyfrowanie in transit | Szyfrowanie at rest |
+| --- | --- | --- | --- | --- | --- |
+| **Web App (`app-cloudnotes-BB`)** | Tak (`https://app-cloudnotes-bb.azurewebsites.net`, `/debug/cpu` HTTP 200) | Brak ograniczeń sieciowych (dostęp publiczny) | nie dotyczy, użytkownicy anonimowi | Wymuszony HTTPS (`httpsOnly: true`, HTTP -> HTTPS 301), min. TLS 1.2 | Szyfrowanie dysku zarządzane przez platformę Azure (App Service) |
+| **Key Vault (`kv-cloudnotes-bb`)** | Tak (`https://kv-cloudnotes-bb.vault.azure.net/`, `publicNetworkAccess: Enabled`) | Brak reguł sieciowych (bez tokenu HTTP 401) | System-assigned Managed Identity (`d8c344d6-990d-41c3-bcb4-b56ae36d989a`) + rola `Key Vault Secrets User` (Azure RBAC) | HTTPS / TLS 1.2+ | Szyfrowanie po stronie Azure (klucze zarządzane przez Microsoft) |
+| **Storage Account (`stcloudnotesbb`)** | Tak (`publicNetworkAccess: Enabled`) | Brak reguł sieciowych (`allowBlobPublicAccess: false` blokuje anonimowy odczyt blobów) | Connection string z kluczem konta pobierany z Key Vault (w kroku 9 testowo przez Managed Identity i rolę `Storage Blob Data Contributor`) | Wymuszony HTTPS (`enableHttpsTrafficOnly: true`), min. TLS 1.2 | Włączone (`blobEncryption: true`, `keySource: Microsoft.Storage`) |
+| **PostgreSQL (`psql-cloudnotes-bb`)** | Tak (`publicNetworkAccess: Enabled`) | Firewall serwera: `allow-azure-services` (`0.0.0.0`) oraz `allow-my-ip` (`148.81.247.6`) | Login i hasło z sekretu `database-url` w Key Vault | Wymuszony TLS (`require_secure_transport: on`, `sslmode=require`) | Włączone (`dataEncryption: SystemManaged`) |
+
+--- Odpowiedzi na pytania
+
+### 1. Role początkowe oraz różnica między Contributor a Owner
+Na początku laboratorium konto `01200724@pw.edu.pl` (`78112cf2-a03d-4b8e-95b5-b4e2b87039ca`) miało rolę **Owner** przypisaną na zakresie całej subskrypcji (`/subscriptions/a0c87281-5184-496a-b892-3426097ed83c`). Rola **Contributor** różni się od **Owner** wyłącznie zawartością listy `notActions` — ma `actions: ["*"]`, ale blokuje m.in. `Microsoft.Authorization/*/Write` i `Microsoft.Authorization/*/Delete`, więc nie pozwala zarządzać uprawnieniami ani nadawać ról. Wynika z tego, że żadna z tych ról nie ma `dataActions` (obie działają wyłącznie na control plane), a tylko Owner może nadawać role innym podmiotom lub sobie.
+
+### 2. Dlaczego Owner nie zapisał sekretu w kroku 3 oraz 401 vs 403
+Jako Owner subskrypcji nie mogłem zapisać sekretu `l08-test`, ponieważ rola Owner nie zawiera operacji data plane (`dataActions: []`) potrzebnej do zapisu danych w Key Vault z autoryzacją Azure RBAC. O udanym uwierzytelnieniu (zamiast błędu 401) świadczy fragment `Caller: appid=...;oid=78112cf2-a03d-4b8e-95b5-b4e2b87039ca` — usługa poprawnie rozpoznała moją tożsamość. O błędzie autoryzacji (403) informują natomiast kod `(Forbidden)` / `ForbiddenByRbac`, brakująca akcja `Microsoft.KeyVault/vaults/secrets/setSecret/action` oraz `Assignment: (not found)`.
+
+### 3. Dlaczego Reader i Contributor nie wystarczyły aplikacji w kroku 7 oraz least privilege
+Rola **Reader** ma wyłącznie `actions: ["*/read"]` na control plane (pozwalające odczytać metadane zasobu), bez żadnych `dataActions`, więc próba odczytu sekretu przez aplikację nadal kończyła się błędem `403 ForbiddenByRbac` na akcji `getSecret/action`. Nadanie roli **Contributor** również by nie pomogło, ponieważ ona także nie zawiera `dataActions` dla Key Vault. Przy wyborze **Key Vault Secrets User** na zakresie pojedynczego vaulta `kv-cloudnotes-bb` (oraz usunięciu zbędnej roli Reader) kierowałem się zasadą **least privilege** — aplikacja może jedynie odczytywać sekrety i ich metadane z jednego vaulta, bez prawa do ich modyfikacji, usuwania czy dostępu do kluczy i certyfikatów.
+
+### 4. Trzy korzyści z Key Vault oraz nowe ryzyko z kroku 6
+Przeniesienie sekretów z App Settings do Key Vault zapewnia: (1) rozdzielenie uprawnień między zarządzanie aplikacją a dostępem do haseł (osoba z rolą Contributor na Web App nie odczyta już sekretów), (2) wersjonowanie wartości i 7-dniowy soft delete chroniący przed przypadkowym usunięciem oraz (3) przechowywanie sekretów niezależnie od cyklu życia Web App i łatwiejszą rotację bez zmiany konfiguracji aplikacji. Nowym ryzykiem pokazanym w kroku 6 jest to, że **Key Vault staje się zależnością krytyczną startu aplikacji** — w przypadku braku uprawnień lub niedostępności vaulta proces nie pobiera konfiguracji przy imporcie modułów i kontener w ogóle nie wstaje (`Worker failed to boot`, HTTP 503).
+
+### 5. Managed identity vs hasło service principal oraz skutek usunięcia Web App (L07)
+**Managed identity** zwalnia administratora z przechowywania i rotowania jakichkolwiek poświadczeń w konfiguracji aplikacji — platforma Azure automatycznie zarządza cyklem życia kluczy i wydaje krótkotrwałe tokeny przez lokalny endpoint instancji, w przeciwieństwie do ręcznie zapisanego hasła service principala w App Settings, które stanowi kolejny sekret do ochrony. Ponieważ dla `app-cloudnotes-BB` włączono **system-assigned** managed identity, usunięcie i odtworzenie Web App jak w kroku 4 z L07 usunęłoby dotychczasową tożsamość (`d8c344d6-990d-41c3-bcb4-b56ae36d989a`). Nowa aplikacja otrzymałaby nowy `principalId`, a przypisanie roli `Key Vault Secrets User` na `kv-cloudnotes-bb` trzeba by nadać ponownie (stare przypisanie wskazywałoby na nieistniejącą tożsamość).
+
+### 6. Najmocniejsza i najsłabsza warstwa ochrony oraz zmiany produkcyjne
+Najmocniejszą warstwą ochrony w CloudNotes są **tożsamość, uprawnienia i szyfrowanie** (managed identity, RBAC least privilege na Key Vault, wymuszone HTTPS/TLS 1.2 oraz szyfrowanie at rest na wszystkich zasobach), natomiast najsłabszą jest **warstwa sieciowa i ekspozycja publiczna** (wszystkie zasoby mają włączone publiczne endpointy, baza dopuszcza cały ruch z Azure regułą `0.0.0.0`, a `/debug/cpu` jest otwarte bez uwierzytelnienia). W pierwszej kolejności na produkcji dodałbym prywatne endpointy (Private Endpoint) dla Key Vault, Storage Account i PostgreSQL, zintegrowałbym App Service z siecią VNet oraz wyłączył lub zabezpieczył endpointy `/debug/*`. Wymagałoby to przejścia z planu F1 na płatny plan App Service wspierający integrację VNet (np. Basic B1 ok. 13 USD/mies. lub wyższy) oraz opłacenia Private Endpointów i ruchu sieciowego (ok. kilkanaście–kilkadziesiąt USD miesięcznie łącznie).
+
+### 7. (Krok 9) Klucz konta Storage vs rola Storage Blob Data Contributor
+Dostęp przez klucz konta (`storage-connection-string`) daje pełne, nieograniczone uprawnienia do wszystkich usług konta `stcloudnotesbb` (blobów, kolejek, tabel i plików), a w audycie nie widać, który konkretny podmiot czy aplikacja wykonała operację. Dostęp z wykorzystaniem tożsamości aplikacji i roli **Storage Blob Data Contributor** ogranicza uprawnienia wyłącznie do danych w kontenerach Blob Storage na zakresie jednego konta, a każde wywołanie jest uwierzytelniane tokenem Entra ID konkretnego `principalId`, co umożliwia precyzyjny audyt i późniejsze wyłączenie dostępu kluczami (`allowSharedKeyAccess: false`).

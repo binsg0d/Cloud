@@ -1,0 +1,12 @@
+L02 report
+2026-10-23T11:02:34Z
+--- region and size
+--- resources
+
+--- ip addresses
+
+--- nsg rules
+--- health from laptop
+
+--- monthly cost estimate
+VM=<KOSZT_VM> IP=<KOSZT_IP> DISK=<KOSZT_DYSK> USD

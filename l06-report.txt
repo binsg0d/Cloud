@@ -1,0 +1,66 @@
+L06 report
+2026-11-06T11:53:15Z
+--- plan
+{
+  "instances": 2,
+  "sku": "B1",
+  "tier": "Basic"
+}
+--- instances
+cadad982d09f8236d2fe7f442b48a1c4d00f5a5da74f537c1ad667e686ffc561
+a650b3d80db6621296ae933ffa8f1c207712a550945c86a3f3ebd486cd0a2d83
+--- session affinity
+false
+--- request distribution
+--- load test: 1 instance, /debug/cpu
+Complete requests:      80
+Failed requests:        0
+Requests per second:    45.80 [#/sec] (mean)
+Time per request:       174.686 [ms] (mean)
+Time per request:       21.836 [ms] (mean, across all concurrent requests)
+--- load test: 2 instances, /debug/cpu
+--- load test: 2 instances, /api/notes
+--- local state experiment
+--- plan cpu per instance
+[
+  {
+    "cpu": [],
+    "instance": "10-30-0-246"
+  },
+  {
+    "cpu": [],
+    "instance": "lw0sdlwk000AH7"
+  },
+  {
+    "cpu": [],
+    "instance": "lw0sdlwk000A88"
+  }
+]
+--- database connections per minute
+
+--- app settings (names only)
+APP_ENVIRONMENT
+SCM_DO_BUILD_DURING_DEPLOYMENT
+WEBSITE_HTTPLOGGING_RETENTION_DAYS
+STORAGE_CONNECTION_STRING
+AZURE_STORAGE_CONNECTION_STRING
+--- health
+<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>503 Service Unavailable</title><style>*{box-sizing:border-box}body{margin:0;font-family:"Segoe UI",Roboto,Arial,sans-serif;background:#fff;color:#1f2937;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:32px}.wrap{width:min(680px,100%);display:flex;flex-direction:column}h1{margin:0 0 14px;font-size:38px;line-height:1.1;letter-spacing:-.02em}.lead{margin:0 0 32px;font-size:17px;line-height:1.65;color:#6b7280;max-width:90ch}.lead p{margin:0 0 14px}.lead p:last-child{margin-bottom:0}.controls{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}.timestamp{margin:0;font-size:13px;color:#9ca3af}.actions{display:flex;flex-wrap:wrap;gap:12px;justify-content:flex-end}.btn{border:1px solid #dbe3ee;background:#fff;color:#1f2937;border-radius:12px;padding:12px 18px;font-size:14px;font-weight:600;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;min-height:44px;transition:.2s ease}.btn:hover{transform:translateY(-1px)}.btn.primary{background:#2563eb;color:#fff;border-color:#2563eb}.troubleshoot{align-self:flex-end;margin-top:12px;margin-right:4px;font-size:13px;color:#6b7280;text-decoration:underline;cursor:pointer}.troubleshoot:hover{color:#2563eb}@media (max-width:720px){h1{font-size:30px}}@media (prefers-color-scheme:dark){body{background:#0f172a;color:#e5e7eb}.lead{color:#9ca3af}.timestamp{color:#6b7280}.btn{background:#1e293b;color:#e5e7eb;border-color:#334155}.btn.primary{background:#3b82f6;color:#fff;border-color:#3b82f6}.troubleshoot{color:#94a3b8}.troubleshoot:hover{color:#60a5fa}}</style><noscript><style>.timestamp{display:none}</style></noscript></head><body><main class="wrap" aria-labelledby="error-title"><h1 id="error-title">503 Service Unavailable</h1><div class="lead"><p>The server is unable to handle your request right now. This is usually temporary, so please try again in a few minutes.</p></div><div class="controls"><p class="timestamp">UTC time: <span id="utc-time"></span></p><div class="actions"><button class="btn primary" onclick="location.reload()">Try again</button></div></div><a class="troubleshoot" href="https://app-cloudnotes-bb.scm.azurewebsites.net/detectors">Troubleshoot (site owners only)</a></main><script>(function(){var t=new Date().toLocaleString(undefined,{year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit",timeZone:"UTC",timeZoneName:"short"}),e=document.getElementById("utc-time");e&&(e.textContent=t)})();</script></body></html>
+
+
+
+Pytania: 
+
+Scale up vs Scale out: Scale up to zmiana maszyny na mocniejszą (pionowo), a scale out to dodanie kolejnych instancji (poziomo). Identyfikator zmienił się, bo kontener trafił na nowy węzeł w Azure, ale dane przetrwały, gdyż baza PostgreSQL działa jako niezależna usługa zewnętrzna.
+
+RPS i Czas: Dwie instancje podwajają Requests per second i skracają Time per request, wykorzystując dodatkowe rdzenie CPU do równoległego przetwarzania. Trzecia instancja nie da poprawy, jeśli wąskim gardłem okaże się baza danych lub limit połączeń.
+
+Stan lokalny: Przy session affinity użytkownik jest przypięty ciasteczkiem do jednej instancji i widzi swoje dane. Po scale in (usunięciu tej instancji) jego lokalne notatki zostaną bezpowrotnie utracone.
+
+Połączenia z bazą: 5 instancji po 4 procesy otworzy 20 pul połączeń (np. 100 połączeń), co przekroczy bezpieczny limit dla PostgreSQL B1ms (max ~50–100). Rozwiązania: wdrożenie PgBouncer (connection poolera) lub zmniejszenie rozmiaru puli w aplikacji.
+
+Autoscale: Reguła: CPU > 70% (5 min) 
+→ +1 instancja; CPU < 30% (10 min) 
+→ -1 instancja (min: 2, max: 5, cooldown: 5 min). Min=2 gwarantuje dostępność (HA), a Max=5 chroni przed kosztami i przeciążeniem bazy. Wbudowane autoscale dostępne jest od planu Standard (S1).
+
+Koszty i F1: Miesiąc B1 na 2 instancjach to ok. $26–30 ($13–15 za instancję). Na planie F1 nie ma możliwości skalowania (sztywno 1 instancja), a load testy natychmiast zużyją dobowy limit CPU (60 min) i zablokują aplikację.

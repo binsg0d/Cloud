@@ -1,0 +1,28 @@
+L04 report
+2026-10-23T12:28:26Z
+--- storage account
+{
+  "blob": "https://stcloudnotesbb.blob.core.windows.net/",
+  "httpsOnly": true,
+  "kind": "StorageV2",
+  "publicAccess": false,
+  "sku": "Standard_LRS",
+  "tier": "Hot",
+  "tls": "TLS1_2"
+}
+--- containers
+Name
+-----------
+attachments
+lab04-demo
+reports
+--- blobs: attachments
+
+--- blobs: reports
+
+--- app settings (names only)
+APP_ENVIRONMENT
+SCM_DO_BUILD_DURING_DEPLOYMENT
+WEBSITE_HTTPLOGGING_RETENTION_DAYS
+STORAGE_CONNECTION_STRING
+--- health
