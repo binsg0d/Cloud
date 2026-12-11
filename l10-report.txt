@@ -1,0 +1,74 @@
+L10 report
+2026-12-11T10:09:02Z
+--- function app
+{
+  "kind": "functionapp,linux",
+  "location": "Poland Central",
+  "name": "func-cloudnotes-bb",
+  "runtime": {
+    "name": "python",
+    "version": "3.12"
+  },
+  "scale": {
+    "alwaysReady": [],
+    "instanceMemoryMB": 512,
+    "maximumInstanceCount": 100,
+    "triggers": null
+  },
+  "state": "Running"
+}
+--- plans
+Name                   Sku    Tier
+---------------------  -----  ---------------
+ASP-rgcloudnotes-29d0  FC1    FlexConsumption
+plan-cloudnotes-BB     F1     Free
+--- function app settings (names only)
+AzureWebJobsStorage
+APPLICATIONINSIGHTS_CONNECTION_STRING
+DEPLOYMENT_STORAGE_CONNECTION_STRING
+REPORT_DELAY_SECONDS
+CLOUDNOTES_STORAGE
+--- key vault reference
+{
+  "secret": "storage-connection-string",
+  "status": "Resolved",
+  "vault": "kv-cloudnotes-bb"
+}
+--- function identity roles
+Role                    Scope
+----------------------  -------------------------------------------------------------------------------------------------------------------------------------
+Key Vault Secrets User  /subscriptions/a0c87281-5184-496a-b892-3426097ed83c/resourceGroups/rg-cloudnotes/providers/Microsoft.KeyVault/vaults/kv-cloudnotes-bb
+--- functions
+func-cloudnotes-bb/generate_report
+--- web app settings (names only)
+APP_ENVIRONMENT
+SCM_DO_BUILD_DURING_DEPLOYMENT
+KEY_VAULT_URL
+WEBSITE_HTTPLOGGING_RETENTION_DAYS
+APPLICATIONINSIGHTS_CONNECTION_STRING
+REPORT_QUEUE
+--- health
+{"status":"healthy","checks":{"database":"ok","files":"ok","queue":"ok","reports":"ok"},"backends":{"database":"postgres","files":"blob","reports":"queue","secrets":"key-vault","telemetry":"application-insights"}}
+--- queues
+report-jobs
+report-jobs-poison
+--- messages in report-jobs
+0
+--- messages in report-jobs-poison
+0
+--- reports container
+Name        Modified
+----------  -------------------------
+note-4.txt  2026-12-04T10:46:04+00:00
+note-5.txt  2026-12-11T10:04:02+00:00
+--- function executions (3h)
+name	success	executions	avg_ms
+generate_report	True	6	5352
+generate_report	False	15	4299
+--- function exceptions (3h)
+type	count_
+Microsoft.Azure.WebJobs.Script.Workers.Rpc.RpcException	6
+Azure.RequestFailedException	24
+Microsoft.AspNetCore.Connections.ConnectionAbortedException	1
+--- postgres state after cleanup (variant A)
+Stopped
