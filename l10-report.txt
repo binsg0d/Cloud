@@ -72,3 +72,39 @@ Azure.RequestFailedException	24
 Microsoft.AspNetCore.Connections.ConnectionAbortedException	1
 --- postgres state after cleanup (variant A)
 Stopped
+--- tabela pomiarow
+| Pomiar | Tryb synchroniczny (krok 1) | Tryb kolejki (krok 2 / krok 5) |
+| --- | --- | --- |
+| czas odpowiedzi POST /notes/<NOTE_ID>/report, pomiar 1 | 5,55 s (HTTP 302, 5.550905s) | 0,93 s (HTTP 302, 0.926324s) |
+| pomiar 2 | 5,56 s (HTTP 302, 5.556516s) | 0,52 s (HTTP 302, 0.521881s) |
+| pomiar 3 | 5,59 s (HTTP 302, 5.591267s) | 0,52 s (HTTP 302, 0.521374s) |
+| kto wygenerowal raport (linia Wygenerowal) | Wygenerował: CloudNotes, instancja 6c578d7fd512 | Wygenerował: Azure Function, host 0--5a77ffe2-0937-4f23-9370-7fc3c1a65a14 |
+
+--- odpowiedzi na pytania
+1. Dlaczego zlecenie raportu w trybie kolejki trwa ułamek sekundy? Czy raport powstaje szybciej niż w trybie synchronicznym? Kto i kiedy wykonuje pracę?
+W trybie kolejki aplikacja webowa (app-cloudnotes-BB) jedynie odczytuje notatkę i zapisuje krótką wiadomość JSON w kolejce report-jobs, po czym od razu zwraca przekierowanie HTTP 302 (~0,52–0,93 s). Sam raport nie powstaje szybciej (nadal obowiązuje REPORT_DELAY_SECONDS=5, więc wykonanie trwa ponad 5 s) — znika tylko czekanie użytkownika i blokowanie workera HTTP. Rzeczywistą pracę wykonuje asynchronicznie w tle funkcja generate_report w Function App func-cloudnotes-bb, gdy platforma wykryje wiadomość w kolejce i uruchomi instancję.
+
+2. W kroku 7 ta sama wiadomość była pobierana trzykrotnie. Dlaczego kolejka nie usunęła jej przy pierwszym odczycie? Jaki mechanizm za tym stoi i jaką gwarancję dostarczania z niego wynika?
+Azure Storage Queue nie usuwa wiadomości w chwili pobrania, lecz jedynie ukrywa ją przed innymi konsumentami na czas visibilityTimeout (10 s w host.json). Ponieważ funkcja zgłosiła wyjątek ValueError, platforma nie usunęła wiadomości i po upływie visibilityTimeout stała się ona ponownie widoczna ze zwiększonym dequeueCount. Z takiego mechanizmu wynika gwarancja dostarczania at-least-once — wiadomość dotrze co najmniej raz, ale przy błędzie po stronie konsumenta lub przerwaniu pracy może zostać dostarczona wielokrotnie.
+
+3. W krokach 5 i 6 funkcja kilka razy przetworzyła zlecenie raportu tej samej notatki. Dlaczego użytkownik widzi jeden poprawny raport? Podaj przykład operacji, w której wielokrotne przetworzenie byłoby problemem, i sposób zabezpieczenia.
+Funkcja jest idempotentna względem wyniku końcowego, ponieważ zawsze zapisuje raport pod deterministyczną ścieżką reports/note-{note_id}.txt, nadpisując poprzedni plik o tej samej nazwie (zatem wielokrotne przetworzenie zostawia jeden poprawny raport). Przykładem operacji wrażliwej na powtórzenia jest obciążenie karty płatniczej lub wysłanie e-maila powitalnego — dwukrotne wykonanie obciążyłoby klienta podwójnie albo wysłało duplikat. Zabezpiecza się przed tym przez przechowywanie klucza idempotencji (np. idempotency_key / job_id w tabeli przetworzonych zleceń w bazie) i pomijanie operacji, jeśli taki identyfikator został już zrealizowany.
+
+4. Co pokazał krok 6 o zależności między dostępnością aplikacji webowej a dostępnością funkcji? Jak wyglądałoby to w trybie synchronicznym?
+Krok 6 pokazał pełne rozdzielenie dostępności w czasie (usunięcie temporal coupling): mimo zatrzymania func-cloudnotes-bb (Stopped), strona główna działała normalnie (HTTP 200), wszystkie 5 zleceń raportów zostało przyjętych w 0,54–1,21 s i bezpiecznie czekało w kolejce, a po ponownym uruchomieniu funkcji zostało przetworzone. W trybie synchronicznym niedostępność generatora raportów oznaczałaby bezpośredni błąd (500/503) albo długie wiszenie żądania widoczne dla użytkownika.
+
+5. Dlaczego wiadomość z kroku 7 trafiła do poison queue, a nie była ponawiana w nieskończoność? Jaki alert zaproponowałbyś dla CloudNotes w związku z kolejkami?
+Wiadomość z #fail miała błąd w danych, więc każda kolejna próba kończyłaby się tym samym wyjątkiem ValueError; dzięki limitowi maxDequeueCount: 3 w host.json platforma przeniosła ją po 3 próbach do report-jobs-poison, przerywając bezcelową pętlę i niepotrzebne koszty wykonań. Dla CloudNotes warto ustawić alert na obecność wiadomości w report-jobs-poison (np. liczba wiadomości > 0) oraz na stale rosnącą długość głównej kolejki report-jobs lub wiek najstarszej wiadomości (sygnał, że konsument stoi lub nie nadąża).
+
+6. Dlaczego Function App ma własną managed identity zamiast korzystać z tożsamości aplikacji webowej? Czym różni się Key Vault reference od pobierania sekretu w kodzie, jak na L08?
+Osobna managed identity dla func-cloudnotes-bb (d86c0b31-57a0-4f43-ad4f-983bc1c19ae4) realizuje zasadę najmniejszych uprawnień i rozliczalności: pozwala nadać lub odebrać funkcji uprawnienia niezależnie od aplikacji webowej oraz jednoznacznie rozróżnić w logach audytowych Key Vault, który komponent odczytał sekret. Key Vault reference (@Microsoft.KeyVault(...)) różni się od podejścia z L08 tym, że to platforma Azure pobiera sekret przed startem i wstrzykuje go jako zwykłą zmienną środowiskową — dzięki temu kod funkcji nie używa SDK Key Vault i nic nie wie o vaultcie.
+
+7. Function App ma w ustawieniach AzureWebJobsStorage z kluczem Storage Account (a w wariancie awaryjnym również CLOUDNOTES_STORAGE). Jakie ryzyko to tworzy i jak można by je usunąć?
+Zapisanie connection stringa z kluczem konta w App Settings oznacza przechowywanie długotrwałego poświadczenia o szerokich uprawnieniach w konfiguracji aplikacji (ryzyko wycieku przez dostęp do konfiguracji i brak automatycznej rotacji). Ryzyko to usuwa się, zastępując connection string konfiguracją opartą na tożsamości zarządzanej — dla hosta Functions jest to AzureWebJobsStorage__accountName (oraz CLOUDNOTES_STORAGE__queueServiceUri / CLOUDNOTES_STORAGE__blobServiceUri) w połączeniu z rolami RBAC (Storage Blob Data Owner, Storage Queue Data Contributor) przypisanymi do managed identity funkcji.
+
+8. Oszacuj miesięczny koszt funkcji dla 20 000 raportów po 6 sekund przy instancji 512 MB, przyjmując free grant z sekcji kosztów. Kiedy stała instancja byłaby tańsza?
+Zużycie zasobów wynosi 20 000 * 6 s * 0,5 GB = 60 000 GB-s oraz 20 000 wykonań miesięcznie. Ponieważ obie wartości mieszczą się z zapasem w darmowej puli planu Flex Consumption (250 000 wykonań i 100 000 GB-s na miesiąc), miesięczny koszt wykonania tej funkcji wyniesie 0 USD (poza ułamkiem centa za operacje Queue/Blob Storage). Stała instancja (lub zarezerwowane zasoby bez skalowania do zera) staje się tańsza dopiero przy bardzo wysokim, ciągłym obciążeniu przez większość doby, gdy opłaty on-demand za GB-s i wykonania przewyższą stałą miesięczną stawkę instancji pracującej 24/7 (~730 godz./mies.).
+
+9. Jak powiązałeś zlecenie z aplikacji z wykonaniem funkcji w Application Insights? Dlaczego operation_Id z L09 tu nie wystarczył?
+Zlecenie w app-cloudnotes-BB i wykonanie w func-cloudnotes-bb powiązałem w tabeli traces przez identyfikator biznesowy note_id obecny zarówno w komunikacie kolejki, jak i w logach obu usług (report job queued note_id=6 w aplikacji oraz trzy wpisy report job received note_id=6 dequeue_count=1/2/3 w funkcji). Sam operation_Id z L09 nie wystarczył, ponieważ kolejka Azure Storage Queue w używanym kodzie nie przenosi automatycznie kontekstu śledzenia (nagłówka traceparent), przez co aplikacja i funkcja tworzą oddzielne operacje o różnych operation_Id.
+
