@@ -1,0 +1,121 @@
+L11 report
+2026-12-18T10:19:30Z
+--- docker
+client 29.1.3, server 29.1.3
+--- local images
+crcloudnotesbb.azurecr.io/cloudnotes:1.0 286MB
+cloudnotes:local 286MB
+--- registry
+{
+  "admin": false,
+  "server": "crcloudnotesbb.azurecr.io",
+  "sku": "Basic"
+}
+1.0
+--- container app
+{
+  "cpu": 0.25,
+  "external": true,
+  "fqdn": "ca-cloudnotes-bb.thankfulflower-6553adc2.polandcentral.azurecontainerapps.io",
+  "identity": "UserAssigned",
+  "image": "crcloudnotesbb.azurecr.io/cloudnotes:1.0",
+  "maxReplicas": 1,
+  "memory": "0.5Gi",
+  "minReplicas": 0,
+  "registries": [
+    {
+      "identity": "/subscriptions/a0c87281-5184-496a-b892-3426097ed83c/resourcegroups/rg-cloudnotes/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-cloudnotes-bb",
+      "server": "crcloudnotesbb.azurecr.io"
+    }
+  ],
+  "targetPort": 8000
+}
+--- container env names
+APP_ENVIRONMENT
+AZURE_CLIENT_ID
+KEY_VAULT_URL
+REPORT_QUEUE
+OTEL_SERVICE_NAME
+APPLICATIONINSIGHTS_CONNECTION_STRING
+--- container identity roles
+AcrPull	/subscriptions/a0c87281-5184-496a-b892-3426097ed83c/resourceGroups/rg-cloudnotes/providers/Microsoft.ContainerRegistry/registries/crcloudnotesbb
+Key Vault Secrets User	/subscriptions/a0c87281-5184-496a-b892-3426097ed83c/resourceGroups/rg-cloudnotes/providers/Microsoft.KeyVault/vaults/kv-cloudnotes-bb
+--- revisions
+ca-cloudnotes-bb--latest	True
+--- health container
+{"status":"healthy","backends":{"database":"postgres","files":"blob","reports":"queue","secrets":"key-vault","telemetry":"application-insights"},"instance":"adc-sandbox","environment":"container-apps"}
+--- health app service
+{"status":"healthy","backends":{"database":"postgres","files":"blob","reports":"queue","secrets":"key-vault","telemetry":"application-insights"},"instance":"16c367d3cffd","environment":"app-service"}
+--- resources after cleanup
+Microsoft.Web/serverFarms
+Microsoft.Web/sites
+Microsoft.Storage/storageAccounts
+Microsoft.DBforPostgreSQL/flexibleServers
+Microsoft.KeyVault/vaults
+Microsoft.OperationalInsights/workspaces
+Microsoft.Insights/components
+Microsoft.Insights/actiongroups
+Microsoft.Insights/metricalerts
+microsoft.insights/actiongroups
+microsoft.alertsmanagement/smartDetectorAlertRules
+Microsoft.Web/serverFarms
+Microsoft.Web/sites
+--- postgres state after cleanup (variant A)
+Stopped
+
+--- tabela pomiarow cold start (krok 9)
+| Pomiar | Czas odpowiedzi |
+| --- | --- |
+| pierwsze żądanie po skalowaniu do zera (`REPLICAS=0`) | 6,83 s (`HTTP 200`, `6.834182s`) |
+| drugie żądanie | 0,63 s (`HTTP 200`, `0.634509s`) |
+| trzecie żądanie | 0,60 s (`HTTP 200`, `0.597075s`) |
+
+Nowa replika po cold starcie: `ca-cloudnotes-bb--latest-9079835f-e176-4660-97b2-6bb0cdab292f` (`started_at: 2026-12-18 10:19:06 UTC`, `requests_handled: 4`).
+
+--- tabela porownania App Service i Container Apps (krok 10)
+| Zagadnienie | App Service (L03-L10) | Container Apps (L11) |
+| --- | --- | --- |
+| co wdrażasz | paczkę ZIP z kodem | gotowy obraz kontenera z rejestru (`crcloudnotesbb.azurecr.io/cloudnotes:1.0`, kroki 3, 5, 7) |
+| kto wybiera wersję Pythona i biblioteki systemowe | platforma, ustawienie runtime `PYTHON:3.12` | Ty w `Dockerfile` (`FROM python:3.12-slim` + ewentualne pakiety systemowe, krok 3) |
+| kiedy instalowane są zależności | build Oryx przy każdym wdrożeniu | raz, podczas budowania obrazu (`RUN pip install` w `docker build`, krok 3) |
+| gdzie jest artefakt wdrożenia | wewnątrz App Service | w prywatnym rejestrze obrazów Azure Container Registry (`crcloudnotesbb`, krok 5) |
+| konfiguracja | App Settings | zmienne środowiskowe kontenera (`--env-vars` / `--set-env-vars`, kroki 4, 7, 8) |
+| tożsamość i dostęp do Key Vault | system-assigned managed identity | user-assigned managed identity (`id-cloudnotes-bb` + `AZURE_CLIENT_ID`, kroki 6 i 8) |
+| minimalna liczba instancji | 1 (plan działa stale) | 0 (`--min-replicas 0`, skalowanie do zera po braku ruchu, kroki 7 i 9) |
+| koszt bez ruchu | plan F1: 0 USD, B1: około 13 USD miesięcznie stale | 0 USD za same repliki kontenera przy `minReplicas: 0` (w ramach free grant), ale rejestr ACR Basic kosztuje stale ok. 0,1666 USD/dzień (~5 USD/mies., kroki 5 i 9) |
+| cold start | brak przy działającym planie | występuje po skalowaniu do zera (zmierzone 6,83 s vs 0,60–0,63 s dla rozgrzanej repliki, krok 9) |
+| wersje wdrożenia | jedna aktywna wersja kodu | niezmienne rewizje z możliwością wielu aktywnych rewizji i podziału ruchu w trybie standardowym (w użytym środowisku Express aktywna była jedna rolowana rewizja `ca-cloudnotes-bb--latest`, krok 9) |
+| czy można uruchomić aplikację w innym języku niż obsługiwane runtime | nie | tak — dowolny język i zależności zapakowane w obraz OCI (krok 3) |
+| czy można uruchomić to samo lokalnie identycznie jak w chmurze | nie w pełni | tak — ten sam obraz działa lokalnie w Dockerze (`cloudnotes:local`) i w chmurze (kroki 3, 4 i 7) |
+
+Wybór platformy:
+- **App Service** wybrałbym dla standardowej aplikacji webowej w popularnym języku (np. Python, Node.js, .NET), która nie wymaga niestandardowych bibliotek systemowych, działa przy stałym obciążeniu i zespół chce zminimalizować narzut operacyjny (bez utrzymywania `Dockerfile`, aktualizacji obrazu bazowego i rejestru obrazów).
+- **Container Apps** wybrałbym wtedy, gdy aplikacja wymaga pełnej kontroli nad systemem i zależnościami (niestandardowe pakiety OS, inny język/runtime), musi uruchamiać się identycznie lokalnie i w chmurze, ma nieregularny ruch korzystający ze skalowania do zera albo rozwija się w stronę architektury wielousługowej / kontenerowej (z możliwością późniejszego przeniesienia między dostawcami chmury lub na Kubernetes).
+
+--- odpowiedzi na pytania
+1. Czym różni się obraz od kontenera? Co dokładnie zostało usunięte w kroku 4 po docker rm, a co przetrwało?
+Obraz (`cloudnotes:local`, 286 MB) jest niezmienną paczką tylko do odczytu zawierającą system plików, interpreter Pythona, zależności i kod, natomiast kontener to uruchomiona instancja obrazu z własną, cienką warstwą zapisu. Po `docker stop` i `docker start` tego samego kontenera (`7f8c4edf94e2`) baza SQLite przetrwała, ale po `docker rm -f cloudnotes-local` zniknęła cała warstwa zapisywalna kontenera wraz z plikiem `/tmp/cloudnotes/cloudnotes.db` i dodaną notatką. Przetrwał nienaruszony obraz `cloudnotes:local`, z którego nowy kontener (`8f6d40c0f1ba`) wystartował z pustą bazą.
+
+2. Dlaczego Dockerfile kopiuje requirements.txt i instaluje zależności przed skopiowaniem reszty kodu? Co by się stało przy odwrotnej kolejności?
+Zależności z `requirements.txt` zmieniają się rzadko, a warstwa `RUN pip install` jest duża (`85.3 MB`) i czasochłonna, dlatego umieszczenie jej przed `COPY . .` pozwala Dockerowi ponownie użyć jej z bufora przy zwykłych zmianach w kodzie (powtórny build w kroku 3 trwał `0.633 s` z krokami `CACHED`). Przy odwrotnej kolejności (`COPY . .` przed `RUN pip install`) każda edycja dowolnego pliku źródłowego unieważniałaby cache warstwy kopiowania oraz wszystkich kolejnych instrukcji, wymuszając ponowne pobieranie i instalację wszystkich pakietów przy każdym budowaniu.
+
+3. Dlaczego obraz nie zawiera DATABASE_URL ani adresu Key Vault? Jakie ryzyko powstałoby, gdyby sekret został zapisany w Dockerfile instrukcją ENV i obraz trafił do rejestru?
+Obraz nie zawiera konfiguracji ani sekretów, ponieważ powinien być niezależny od środowiska i działać z innymi ustawieniami lokalnie (`docker-local`) i w chmurze (`container-apps`). Zapisanie sekretu instrukcją `ENV` w `Dockerfile` utrwala go na stałe w metadanych i warstwach obrazu w rejestrze — nawet gdyby w kolejnej warstwie go usunięto, pozostaje w historii warstw (`docker history`). Każdy podmiot z prawem odczytu obrazu z rejestru mógłby wtedy odczytać sekret, a rotacja hasła wymagałaby przebudowania i ponownego wdrożenia obrazu.
+
+4. Dlaczego utworzyliśmy user-assigned managed identity i nadaliśmy jej rolę przed utworzeniem aplikacji z prywatnego obrazu CloudNotes? Jakie korzyści daje to zamiast hasła administratora rejestru?
+Tożsamość user-assigned (`id-cloudnotes-bb`) istnieje niezależnie od aplikacji, więc można ją utworzyć i nadać jej rolę `AcrPull` na rejestrze `crcloudnotesbb` jeszcze zanim powstanie Container App — dzięki temu już pierwsza rewizja pobiera prywatny obraz bez błędów autoryzacji (a tryb Express nie wspiera system-assigned identity do pobierania z rejestru). Zamiast współdzielonego hasła administratora rejestru (`adminUserEnabled: false`) platforma uwierzytelnia się krótkotrwałymi tokenami Entra ID, co eliminuje ryzyko wycieku hasła z konfiguracji, konieczność jego rotacji oraz pozwala przyznać uprawnienie wyłącznie do odczytu (`AcrPull`) na jeden konkretny rejestr.
+
+5. Notatka dodana przez kontener była od razu widoczna w App Service. Co w architekturze CloudNotes to umożliwiło? Co musiałoby się wydarzyć przy migracji na kontenery, gdyby aplikacja nadal działała w trybie lokalnym?
+Umożliwiła to bezstanowa architektura aplikacji (stateless compute) z L05–L10, w której cały stan i sekrety znajdują się poza instancją: baza w PostgreSQL, pliki w Blob Storage, sekrety w Key Vault i zadania raportów w kolejce Storage Queue, a obie platformy korzystają z tej samej konfiguracji. Gdyby aplikacja nadal zapisywała dane lokalnie w SQLite i na dysku instancji, migracja na kontenery wymagałaby zatrzymania ruchu, eksportu i przeniesienia bazy oraz plików do zewnętrznych usług albo na współdzielony wolumen, a jednoczesna praca obu platform powodowałaby rozjazd danych i utratę notatek przy każdym skalowaniu do zera.
+
+6. Na podstawie pomiarów z kroku 9 wyjaśnij, czym jest cold start i z czego się składa. Kiedy ustawiłbyś --min-replicas 1 i ile by to kosztowało w porównaniu z 0?
+Cold start to opóźnienie pierwszego żądania po okresie bezczynności i zejściu do `0` replik — w kroku 9 wyniosło `6,83 s`, podczas gdy kolejne dwa żądania do rozgrzanej repliki trwały `0,63 s` i `0,60 s`. Składa się na nie przydzielenie i uruchomienie repliki przez platformę, pobranie obrazu z rejestru, start Gunicorna i aplikacji Pythona oraz pobranie sekretów z Key Vault. Ustawienie `--min-replicas 1` warto zastosować w systemach produkcyjnych wrażliwych na opóźnienia (SLA niskiej latencji), gdzie 7-sekundowy start jest nieakceptowalny; dla repliki `0.25 vCPU` i `0.5 GiB` pracującej 24/7 (~730 godz./mies.) zużycie wyniesie `657 000 vCPU-s` i `1 314 000 GiB-s`, co po odliczeniu darmowej puli (`180 000 vCPU-s`, `360 000 GiB-s`, czyli ok. 200 godz.) oznacza płatną różnicę za pozostałe ok. 530 godz. aktywnej pracy w porównaniu z 0 USD przy `--min-replicas 0` bez ruchu.
+
+7. Dlaczego zmiana zmiennej środowiskowej utworzyła nową rewizję zamiast zmienić działający kontener? Jaką korzyść daje to przy wdrażaniu nowej wersji aplikacji?
+W Container Apps rewizja jest niezmienną migawką łączącą obraz i konfigurację — zmiana zmiennej środowiskowej uruchamia nowe repliki z nową konfiguracją zamiast modyfikować działający proces w miejscu (choć w użytym środowisku w trybie Express platforma nadpisuje jedną nazwaną rewizję `ca-cloudnotes-bb--latest` zamiast zachowywać numerowaną historię rewizji). Taka zasada niezmienności zapewnia spójność środowiska wszystkich replik, pozwala zweryfikować nową wersję zanim przejmie ruch (zero-downtime rollout) oraz umożliwia w standardowym trybie podział ruchu (canary/blue-green) i szybki powrót do poprzedniej rewizji przy błędzie.
+
+8. Container Apps działa na Kubernetes. Dlaczego na tym laboratorium nie musieliśmy wiedzieć nic o klastrze, węzłach ani manifestach? Co oddaliśmy dostawcy i co straciliśmy?
+Azure Container Apps ukrywa warstwę orkiestracji pod wysokopoziomowymi zasobami (`managedEnvironment`, `containerapp`), automatycznie zarządzając węzłami, aktualizacjami klastra, certyfikatami TLS, ingress i regułami skalowania KEDA bez pisania manifestów YAML. Oddaliśmy dostawcy kontrolę nad infrastrukturą klastra, topologią sieciową węzłów i zaawansowanymi obiektami Kubernetesa (np. DaemonSets, własne kontrolery czy niestandardowe polityki sieciowe) w zamian za prostsze wdrożenie i brak kosztów utrzymania samego klastra.
+
+9. Dlaczego zasoby kontenerowe zostały usunięte po zajęciach, a Function App z L10 została? Który z nich kosztuje bez ruchu?
+Function App (`func-cloudnotes-bb`) w planie Flex Consumption rozlicza się wyłącznie za faktyczne wykonania i nie generuje kosztów bez ruchu (poza darmową pulą 250 tys. wykonań i 100 tys. GB-s), więc może bezpiecznie pozostać jako stan `cp10` do kolejnych laboratoriów. Wśród zasobów L11 sama aplikacja kontenerowa przy `--min-replicas 0` również nie kosztuje bez ruchu, ale prywatny rejestr Azure Container Registry (`crcloudnotesbb`, SKU Basic) nalicza stałą opłatę dobową niezależną od użycia (~0,1666 USD/dzień, ok. 5 USD/mies.), dlatego rejestr wraz ze środowiskiem i aplikacją kontenerową zostały usunięte w cleanupie.
